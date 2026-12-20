@@ -83,3 +83,18 @@ it('bounds nested INSERT expansion before allocating large arrays',()=>{
   const blocks=block('part',shape)+block('many',insert('part','70\n100\n44\n20\n'));
   expect(()=>importDXF(withBlocks(insert('many','70\n101\n44\n3000\n'),blocks),'huge.dxf',options)).toThrow('10,000 expanded');
 });
+
+const text=(s:string)=>`0\nTEXT\n8\n1\n10\n0\n20\n0\n40\n1\n1\n${s}\n`;
+const rect=(w:number)=>poly([[0,0],[w,0],[w,10],[0,10]],'1');
+it('reads AAMA piece name, size and quantity from block text',()=>{
+  const blocks=block('B1',rect(10)+text('Piece Name: FRONT')+text('Size: S')+text('Quantity: 2'))
+    +block('B2',rect(12)+text('Piece Name: FRONT')+text('Size: M')+text('Quantity: 2'))
+    +block('B3',rect(5)+text('Piece Name: LABEL'));
+  const parts=importDXF(withBlocks(insert('B1')+insert('B2','10\n100\n')+insert('B3','10\n200\n'),blocks),'aama.dxf',options).document.parts;
+  expect(parts.map(p=>[p.name,p.size,p.quantity])).toEqual([['FRONT (S)','S',2],['FRONT (M)','M',2],['LABEL',undefined,1]]);
+});
+it('falls back to letter sizes in block names only when two or more appear',()=>{
+  const named=(names:string[])=>importDXF(withBlocks(names.map((n,i)=>insert(n,`10\n${i*100}\n`)).join(''),names.map(n=>block(n,rect(10))).join('')),'n.dxf',options).document.parts;
+  expect(named(['FRONT_S','FRONT_M','POCKET']).map(p=>[p.name,p.size])).toEqual([['FRONT (S)','S'],['FRONT (M)','M'],['POCKET',undefined]]);
+  expect(named(['POCKET_L','POCKET_R']).map(p=>p.size)).toEqual([undefined,undefined]);
+});

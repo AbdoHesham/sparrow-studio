@@ -6,9 +6,12 @@ export type Part = {
   source: { format: 'svg' | 'dxf' | 'sparrow' | 'drawn'; fileName?: string; entityId?: string };
   outer: Ring; holes: Ring[]; approximationToleranceMm: number; quantity: number;
   rotations: RotationRule; preparationPosition: Point;
+  /** Garment size read from the DXF piece (e.g. 'M'); sized parts scale with their size's garment count. */
+  size?: string;
 };
-/** garments: how many garments the marker holds; quantities are scaled with it and yardage is divided by it. */
-export type Settings = { solverPreset?: 'standard' | 'fast'; materialWidthMm: number; clearanceMm: number; timeLimitSeconds: 10 | 30 | 60 | 120 | 300 | 600 | null; garments?: number };
+/** garments: garments in the marker for parts without a size; sizes: garments per size for sized parts.
+ * Quantities scale with these counts and yardage is divided by their total. */
+export type Settings = { solverPreset?: 'standard' | 'fast'; materialWidthMm: number; clearanceMm: number; timeLimitSeconds: 10 | 30 | 60 | 120 | 300 | 600 | null; garments?: number; sizes?: Record<string, number> };
 export type Placement = { partId: string; copyIndex: number; xMm: number; yMm: number; angleDeg: number };
 /** A document keeps the editable position of every demanded copy. */
 export type Document = { name: string; parts: Part[]; settings: Settings; placements?: Placement[] };
@@ -42,12 +45,28 @@ export function example(): Document {
 }
 
 export const validGarments = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= LIMITS.copies;
-/** Rescale every quantity from the current garment count to `garments`, e.g. 2 sleeves per garment × 5 garments = 10. */
+export const SIZE_ORDER = ['XXS','XS','S','M','L','XL','XXL','2XL','XXXL','3XL','4XL','5XL','6XL'];
+/** Letter sizes in wearing order, then numeric sizes ascending, then anything else alphabetically. */
+export const sortSizes = (sizes: string[]) => [...sizes].sort((a, b) => {
+  const rank = (s: string) => { const i = SIZE_ORDER.indexOf(s.toUpperCase()); return i >= 0 ? i : Number.isFinite(Number(s)) ? 100 + Number(s) : 1e9; };
+  return rank(a) - rank(b) || a.localeCompare(b);
+});
+export const partSizes = (doc: Document) => sortSizes([...new Set(doc.parts.flatMap(p => p.size ? [p.size] : []))]);
+/** Garments in the marker for one size, or for parts without a size when `size` is omitted. */
+export const garmentCount = (doc: Document, size?: string) => (size ? doc.settings.sizes?.[size] : doc.settings.garments) ?? 1;
+/** Garments the marker holds: the per-size counts when any part has a size, otherwise the plain garment count. */
+export function garmentTotal(doc: Document): number {
+  const sizes = partSizes(doc);
+  return sizes.length ? sizes.reduce((n, s) => n + garmentCount(doc, s), 0) : garmentCount(doc);
+}
+/** Rescale the quantities of one size (or of unsized parts) from its current garment count to `garments`,
+ * e.g. 2 sleeves per garment × 5 garments = 10. */
 // ponytail: proportional rescale, no stored per-garment base; a hand-edited quantity that isn't a multiple of the old count is rounded.
-export function setGarments(doc: Document, garments: number): Document {
-  const old = doc.settings.garments ?? 1;
-  return { ...doc, settings: { ...doc.settings, garments },
-    parts: doc.parts.map(part => part.quantity > 0 ? { ...part, quantity: Math.max(1, Math.round(part.quantity * garments / old)) } : part) };
+export function setGarments(doc: Document, garments: number, size?: string): Document {
+  const old = garmentCount(doc, size);
+  const settings = size ? { ...doc.settings, sizes: { ...doc.settings.sizes, [size]: garments } } : { ...doc.settings, garments };
+  return { ...doc, settings, parts: doc.parts.map(part => part.size === size && part.quantity > 0
+    ? { ...part, quantity: Math.max(1, Math.round(part.quantity * garments / old)) } : part) };
 }
 /** Marker length per garment, in metres and yards. */
 export const perGarment = (usedLengthMm: number, garments = 1) =>

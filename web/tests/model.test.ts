@@ -1,5 +1,5 @@
 import {expect,test,vi} from 'vitest';
-import {example,newPartId,perGarment,setGarments} from '../src/model';
+import {example,garmentTotal,newPartId,partSizes,perGarment,setGarments,sortSizes} from '../src/model';
 import {normalizeDocument} from '../src/geometry/normalize';
 
 test('garments scale quantities and divide yardage',()=>{
@@ -19,4 +19,13 @@ test('part IDs and examples work without secure-context crypto APIs',()=>{
     expect(new Set(ids).size).toBe(ids.length);
     for(const id of ids)expect(id).toMatch(/^[0-9a-f]{32}$/);
   } finally {vi.unstubAllGlobals();}
+});
+
+test('per-size garment counts scale only their size and sum for yardage',()=>{
+  const doc=example(); doc.parts[0].size='S'; doc.parts[1].size='M'; doc.parts[2].size='M';
+  const next=setGarments(setGarments(doc,2,'S'),3,'M');
+  expect(next.parts.map(p=>p.quantity)).toEqual([6,9,9,3]);
+  expect(partSizes(next)).toEqual(['S','M']); expect(garmentTotal(next)).toBe(5);
+  expect(sortSizes(['XL','38','M','S','36','Tall'])).toEqual(['S','M','XL','36','38','Tall']);
+  expect(garmentTotal(example())).toBe(1);
 });

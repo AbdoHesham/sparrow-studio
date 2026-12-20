@@ -16,8 +16,8 @@ type DxfEntity={type:string;handle:string;layer?:string;x?:number;y?:number;z?:n
 type DxfFile={entities:DxfEntity[];blocks:{name:string;x?:number;y?:number;entities:DxfEntity[]}[]};
 type Group=[number,string];
 type DxfRecord={type:string;groups:Group[];children:DxfRecord[];id:string;layer:string};
-type Contour={ring:Ring;entityId:string;curved:boolean};
-type Chain={points:Ring;id:string;curved:boolean};
+type Contour={ring:Ring;entityId:string;curved:boolean;block?:string};
+type Chain={points:Ring;id:string;curved:boolean;block?:string};
 export type DXFOptions={scale:number;tolerance:number;enclosed:'holes'|'parts';layers?:string[]};
 const value=(r:DxfRecord,code:number)=>r.groups.find(g=>g[0]===code)?.[1];
 function finite(text:string|undefined,fallback?:number):number {
@@ -164,9 +164,37 @@ function join(chains:Chain[],issues:string[]):{contours:Contour[];gaps:number;ad
       curved ||= chain.curved;current=neighbors[exitIndex][0];
     }while(current!==i*2);
     if(walked.size!==component.size)throw Error('DXF component did not form a single closed chain.');
-    contours.push({ring,entityId:[...component].map(e=>chains[e].id).join(' + '),curved:curved||componentAdjustment>0});
+    // ponytail: a joined loop takes its first edge's block; loops spanning blocks are rare in piece exports.
+    contours.push({ring,entityId:[...component].map(e=>chains[e].id).join(' + '),curved:curved||componentAdjustment>0,block:chains[[...component][0]].block});
   }
   return {contours,gaps,adjustment};
+}
+type PieceMeta={name:string;size?:string;quantity?:number};
+const LETTER_SIZE=/(?:^|[\s_\-.#])(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL)$/i;
+/** Piece name, size and quantity per block, from AAMA/ASTM piece text ("Piece Name: FRONT", "Size: M", "Quantity: 2"),
+ * falling back to the block name and a letter size at its end (FRONT_M). */
+export function pieceMeta(records:DxfRecord[]):Map<string,PieceMeta> {
+  const texts=new Map<string,string[]>();let current:string|undefined;
+  for(const r of records) {
+    if(r.type==='BLOCK'){current=value(r,2);if(current&&!current.startsWith('*'))texts.set(current,[]);}
+    else if(r.type==='ENDBLK')current=undefined;
+    else if(current&&(r.type==='TEXT'||r.type==='MTEXT'))texts.get(current)?.push(...r.groups.filter(g=>g[0]===1||g[0]===3).map(g=>g[1]).join('').split(/\\P|\n/));
+  }
+  // MTEXT paragraph breaks are the two characters \P.
+  const field=(lines:string[],key:string)=>lines.map(l=>l.match(new RegExp(`^\\s*${key}\\s*:\\s*(.+?)\\s*$`,'i'))?.[1]).find(Boolean);
+  const meta=new Map<string,PieceMeta>();
+  for(const [block,lines] of texts) {
+    const quantity=Number(field(lines,'quantity'));
+    meta.set(block,{name:field(lines,'piece\\s*name')??block,size:field(lines,'size'),
+      quantity:Number.isInteger(quantity)&&quantity>=1&&quantity<=500?quantity:undefined});
+  }
+  // Name fallback only when blocks carry no Size text and at least two letter sizes appear: a lone _L is more likely "left".
+  // ponytail: letter sizes only; numeric sizes (38, 40…) need the Size text, since block names often end in piece numbers.
+  if(![...meta.values()].some(m=>m.size)) {
+    const found=new Map([...meta.keys()].map(b=>[b,b.match(LETTER_SIZE)?.[1].toUpperCase()]));
+    if(new Set([...found.values()].filter(Boolean)).size>=2)for(const [b,size] of found)if(size){const m=meta.get(b)!;m.size=size;if(m.name===b)m.name=b.replace(LETTER_SIZE,'');}
+  }
+  return meta;
 }
 export function importDXF(text:string,fileName:string,options:DXFOptions):ImportReview {
   if(!Number.isFinite(options.scale)||options.scale<=0||!Number.isFinite(options.tolerance)||options.tolerance<=0)throw Error('Choose positive scale and approximation tolerance.');
@@ -241,7 +269,8 @@ export function importDXF(text:string,fileName:string,options:DXFOptions):Import
       ring=ring.map(p=>apply(matrix,p));
       if(ring.some(p=>!p.every(v=>Number.isFinite(v)&&Math.abs(v)<=100_000)))throw Error('Coordinates exceed the 100,000 mm limit.');
       totalVertices+=ring.length;if(totalVertices>100_000)throw Error('DXF exceeds 100,000 vertices.');
-      if(closed)contours.push({ring,entityId:r.id,curved});else chains.push({points:ring,id:r.id,curved});
+      const block=path[path.length-1];
+      if(closed)contours.push({ring,entityId:r.id,curved,block});else chains.push({points:ring,id:r.id,curved,block});
     }catch(error){if(expanded>10_000||totalVertices>100_000)throw error;issues.push(`${r.id} on ${layer}: ${error instanceof Error?error.message:String(error)}`);}
   };
   for(const entity of parsed.entities)visit(entity,[scale,0,0,scale,0,0],'0',[]);
@@ -253,6 +282,12 @@ export function importDXF(text:string,fileName:string,options:DXFOptions):Import
   const rejected=new Set<number>();
   for(let i=0;i<valid.length;i++)for(let j=0;j<i;j++)if(ringCrosses(valid[i].ring,valid[j].ring)){rejected.add(i);rejected.add(j);issues.push(`${valid[i].entityId} and ${valid[j].entityId}: intersecting or duplicate loops.`);}
   const parts=contoursToParts(valid.filter((_,i)=>!rejected.has(i)),fileName,'dxf',options.tolerance+joined.adjustment,options.enclosed);
+  const blockOf=new Map(valid.map(c=>[c.entityId,c.block])),meta=pieceMeta(records);
+  for(const p of parts){
+    const m=meta.get(blockOf.get(p.source.entityId!)??'');if(!m)continue;
+    if(m.size)p.size=m.size;if(m.quantity)p.quantity=m.quantity;
+    p.name=m.size?`${m.name} (${m.size})`:m.name;
+  }
   let offset=0;for(const p of parts){p.preparationPosition=[offset,0];offset+=bounds(p.outer)[2]+10;}
   for(const [type,count] of unsupported)warnings.push(`Excluded ${count} unsupported ${type} entities.`);
   if(parts.some(p=>p.holes.length))warnings.push('Holes are preserved; nesting inside holes is not supported.');
