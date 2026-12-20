@@ -91,6 +91,8 @@ it('reads AAMA piece name, size and quantity from block text',()=>{
     +block('B2',rect(12)+text('Piece Name: FRONT')+text('Size: M')+text('Quantity: 2'))
     +block('B3',rect(5)+text('Piece Name: LABEL'));
   const parts=importDXF(withBlocks(insert('B1')+insert('B2','10\n100\n')+insert('B3','10\n200\n'),blocks),'aama.dxf',options).document.parts;
+  const review=importDXF(withBlocks(insert('B1')+insert('B3','10\n200\n'),blocks),'aama.dxf',options);
+  expect(review.warnings).toContain('Read piece name, size or quantity for 1 pieces.');expect(review.warnings.join(' ')).not.toContain('TEXT');
   expect(parts.map(p=>[p.name,p.size,p.quantity])).toEqual([['FRONT (S)','S',2],['FRONT (M)','M',2],['LABEL',undefined,1]]);
 });
 it('falls back to letter sizes in block names only when two or more appear',()=>{
