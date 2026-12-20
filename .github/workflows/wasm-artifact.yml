@@ -1,0 +1,47 @@
+# Builds the four solver WASM variants and the site, and uploads them so a machine without Rust can develop and run locally.
+name: WASM artifact
+
+on:
+  push:
+    branches: [garment]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install Rust toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup toolchain install nightly-2026-08-30 --profile minimal --component rust-src --target wasm32-unknown-unknown
+      - name: Install wasm-pack
+        run: npm install --global wasm-pack@0.15.0
+      - run: npm ci
+      - name: Build all four solver variants and site
+        run: npm run build
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sparrow-wasm
+          path: |
+            web/wasm/pkg
+            web/wasm/pkg-nosimd
+            web/wasm/pkg-threads
+            web/wasm/pkg-threads-nosimd
+            web/dist
+          retention-days: 30

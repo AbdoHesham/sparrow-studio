@@ -7,7 +7,8 @@ export type Part = {
   outer: Ring; holes: Ring[]; approximationToleranceMm: number; quantity: number;
   rotations: RotationRule; preparationPosition: Point;
 };
-export type Settings = { solverPreset?: 'standard' | 'fast'; materialWidthMm: number; clearanceMm: number; timeLimitSeconds: 10 | 30 | 60 | 120 | 300 | 600 | null };
+/** garments: how many garments the marker holds; quantities are scaled with it and yardage is divided by it. */
+export type Settings = { solverPreset?: 'standard' | 'fast'; materialWidthMm: number; clearanceMm: number; timeLimitSeconds: 10 | 30 | 60 | 120 | 300 | 600 | null; garments?: number };
 export type Placement = { partId: string; copyIndex: number; xMm: number; yMm: number; angleDeg: number };
 /** A document keeps the editable position of every demanded copy. */
 export type Document = { name: string; parts: Part[]; settings: Settings; placements?: Placement[] };
@@ -39,6 +40,18 @@ export function example(): Document {
     parts: shapes.map((ring, i) => ({ ...newPart(ring, ['Bracket', 'Shield', 'Tab', 'Plate'][i]), quantity: 3,
       preparationPosition: [[0,0],[40,0],[0,42],[42,42]][i] as Point })) };
 }
+
+export const validGarments = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= LIMITS.copies;
+/** Rescale every quantity from the current garment count to `garments`, e.g. 2 sleeves per garment × 5 garments = 10. */
+// ponytail: proportional rescale, no stored per-garment base; a hand-edited quantity that isn't a multiple of the old count is rounded.
+export function setGarments(doc: Document, garments: number): Document {
+  const old = doc.settings.garments ?? 1;
+  return { ...doc, settings: { ...doc.settings, garments },
+    parts: doc.parts.map(part => part.quantity > 0 ? { ...part, quantity: Math.max(1, Math.round(part.quantity * garments / old)) } : part) };
+}
+/** Marker length per garment, in metres and yards. */
+export const perGarment = (usedLengthMm: number, garments = 1) =>
+  ({ m: usedLengthMm / garments / 1000, yd: usedLengthMm / garments / 914.4 });
 
 export function rotationSummary(rule: RotationRule): string {
   if (rule.kind === 'continuous') return 'Free rotation';
