@@ -283,12 +283,16 @@ export function importDXF(text:string,fileName:string,options:DXFOptions):Import
   for(let i=0;i<valid.length;i++)for(let j=0;j<i;j++)if(ringCrosses(valid[i].ring,valid[j].ring)){rejected.add(i);rejected.add(j);issues.push(`${valid[i].entityId} and ${valid[j].entityId}: intersecting or duplicate loops.`);}
   const parts=contoursToParts(valid.filter((_,i)=>!rejected.has(i)),fileName,'dxf',options.tolerance+joined.adjustment,options.enclosed);
   const blockOf=new Map(valid.map(c=>[c.entityId,c.block])),meta=pieceMeta(records);
+  let labelled=0;
   for(const p of parts){
     const m=meta.get(blockOf.get(p.source.entityId!)??'');if(!m)continue;
+    if(m.size||m.quantity)labelled++;
     if(m.size)p.size=m.size;if(m.quantity)p.quantity=m.quantity;
     p.name=m.size?`${m.name} (${m.size})`:m.name;
   }
   let offset=0;for(const p of parts){p.preparationPosition=[offset,0];offset+=bounds(p.outer)[2]+10;}
+  // ponytail: once piece text was read, TEXT is not reported as lost; stray text outside pieces goes unmentioned.
+  if(labelled){unsupported.delete('TEXT');unsupported.delete('MTEXT');warnings.push(`Read piece name, size or quantity for ${labelled} pieces.`);}
   for(const [type,count] of unsupported)warnings.push(`Excluded ${count} unsupported ${type} entities.`);
   if(parts.some(p=>p.holes.length))warnings.push('Holes are preserved; nesting inside holes is not supported.');
   const document={name:fileName.replace(/\.dxf$/i,''),parts,settings:{...DEFAULT_SETTINGS}};
